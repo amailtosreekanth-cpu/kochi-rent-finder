@@ -1,0 +1,577 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Kochi Rent Finder</title>
+<meta name="description" content="Every Kochi home for rent on one 3D map, with photos, metro distance and what's nearby.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&display=swap">
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.css">
+<style>
+/* Layout: full-bleed 3D map; glass filter panel left, listing card right (bottom sheets on phones). */
+:root{
+  --bg:#050506; --glass:rgba(10,10,12,.66); --glass-strong:rgba(14,14,16,.94); --line:rgba(255,255,255,.09);
+  --text:#f2f0ec; --muted:#8d8b87; --accent:#ffd9a0; --accent-ink:#0b0b0c; --metro:#7fd3ff; --good:#9be2a8;
+  --chip:rgba(255,255,255,.06); --chip-line:rgba(255,255,255,.16); --shadow:0 10px 40px rgba(0,0,0,.35);
+  --panel-w:340px; --right-w:410px; --gap:18px;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:var(--bg);color:var(--text);font-family:Inter,system-ui,-apple-system,sans-serif;overflow:hidden;-webkit-font-smoothing:antialiased}
+#map{position:absolute;inset:0}
+button,select,input{font:inherit;color:inherit}
+[hidden]{display:none!important}
+a{color:var(--accent);text-decoration:none}
+a:hover{text-decoration:underline}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+.panel{position:absolute;z-index:2;border-radius:16px;background:var(--glass);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
+  border:1px solid var(--line);box-shadow:var(--shadow);scrollbar-width:thin;scrollbar-color:var(--chip-line) transparent}
+.left{left:max(var(--gap),env(safe-area-inset-left));top:max(var(--gap),env(safe-area-inset-top));bottom:var(--gap);width:var(--panel-w);
+  padding:20px;overflow-y:auto;display:flex;flex-direction:column;gap:16px}
+.k{font-size:10px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted)}
+.k b{color:var(--accent);font-weight:500}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.val{font-size:12px;color:var(--text);letter-spacing:0;text-transform:none;font-variant-numeric:tabular-nums}
+.ttl{font-size:27px;font-weight:300;letter-spacing:-.02em;line-height:1.08;text-wrap:balance}
+.fine{font-size:11px;color:var(--muted);line-height:1.5}
+section{display:flex;flex-direction:column;gap:8px}
+.search{width:100%;padding:10px 12px;border-radius:10px;border:1px solid var(--chip-line);background:var(--chip);outline:none}
+.search::placeholder{color:var(--muted)}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{font-size:12px;padding:5px 11px;border-radius:20px;border:1px solid var(--chip-line);background:none;cursor:pointer;transition:all .2s}
+.chip:hover{border-color:var(--accent)}
+.chip[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.chip small{opacity:.7;font-size:10.5px}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.tile{display:flex;flex-direction:column;align-items:center;gap:5px;padding:9px 4px 8px;border-radius:12px;border:1px solid var(--chip-line);background:var(--chip);cursor:pointer;font-size:10.5px;transition:all .2s}
+.tile svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linejoin:round;stroke-linecap:round;opacity:.8}
+.tile[aria-pressed=true]{border-color:var(--accent);color:var(--accent);background:rgba(255,217,160,.08)}
+.seg{display:inline-flex;padding:3px;border-radius:20px;background:var(--chip);border:1px solid var(--line);flex-wrap:wrap}
+.seg button{border:none;background:none;padding:6px 12px;border-radius:16px;font-size:12px;font-weight:500;color:var(--muted);cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--text);color:var(--bg)}
+/* dual range */
+.range{position:relative;height:22px}
+.range input{position:absolute;inset:0;width:100%;appearance:none;-webkit-appearance:none;background:none;pointer-events:none;height:22px}
+.range input::-webkit-slider-thumb{-webkit-appearance:none;pointer-events:auto;width:16px;height:16px;border-radius:50%;background:var(--accent);border:none;cursor:pointer;box-shadow:0 0 0 4px rgba(255,217,160,.15)}
+.range input::-moz-range-thumb{pointer-events:auto;width:16px;height:16px;border-radius:50%;background:var(--accent);border:none;cursor:pointer}
+.range .track{position:absolute;left:0;right:0;top:10px;height:2px;background:var(--chip-line);border-radius:2px}
+.range .fill{position:absolute;top:10px;height:2px;background:var(--accent)}
+/* results */
+.results{display:flex;flex-direction:column;gap:6px}
+.res{display:grid;grid-template-columns:64px minmax(0,1fr);gap:10px;align-items:center;padding:6px;border-radius:10px;border:1px solid transparent;background:none;text-align:left;cursor:pointer}
+.res:hover,.res.sel{background:var(--chip);border-color:var(--line)}
+.res img,.res .noimg{width:64px;height:48px;border-radius:7px;object-fit:cover;background:var(--chip);display:block}
+.res .noimg{display:grid;place-items:center;font-size:10px;color:var(--muted)}
+.res b{font-weight:500;font-size:14px;font-variant-numeric:tabular-nums}
+.res span{display:block;font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.res .m{color:var(--metro)}
+.more{align-self:center;font-size:12px}
+.sortsel{background:var(--chip);border:1px solid var(--chip-line);border-radius:8px;padding:4px 6px;font-size:12px}
+.sortsel option{background:var(--glass-strong)}
+
+/* card */
+.card{right:max(var(--gap),env(safe-area-inset-right));top:max(var(--gap),env(safe-area-inset-top));bottom:var(--gap);width:var(--right-w);
+  overflow-y:auto;display:flex;flex-direction:column}
+.gallery{position:relative;aspect-ratio:16/10;background:#0c0c0e;border-radius:16px 16px 0 0;overflow:hidden;flex:none}
+.gallery img{width:100%;height:100%;object-fit:cover;display:block}
+.gallery .empty{position:absolute;inset:0;display:grid;place-items:center;color:var(--muted);font-size:13px}
+.gnav{position:absolute;top:50%;transform:translateY(-50%);width:34px;height:34px;border-radius:50%;border:1px solid var(--chip-line);background:rgba(0,0,0,.5);cursor:pointer;display:grid;place-items:center}
+.gnav.prev{left:10px}.gnav.next{right:10px}
+.gcount{position:absolute;right:10px;bottom:10px;font-size:11px;padding:3px 8px;border-radius:10px;background:rgba(0,0,0,.6)}
+.close{position:absolute;top:10px;right:10px;width:32px;height:32px;border-radius:10px;border:1px solid var(--chip-line);background:rgba(0,0,0,.55);cursor:pointer;z-index:2}
+.cbody{padding:18px 20px 22px;display:flex;flex-direction:column;gap:16px}
+.badge{align-self:flex-start;font-size:10px;letter-spacing:.14em;text-transform:uppercase;padding:4px 10px;border-radius:20px;border:1px solid var(--accent);color:var(--accent)}
+.badge.no{border-color:var(--chip-line);color:var(--muted)}
+.card h2{font-size:21px;font-weight:400;letter-spacing:-.01em;line-height:1.2}
+.sub{font-size:13px;color:var(--muted)}
+.rentbox{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.rentbox b{font-size:34px;font-weight:300;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.rentbox span{font-size:13px;color:var(--muted)}
+.facts{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.fact{padding:9px 10px;border-radius:10px;background:var(--chip);border:1px solid var(--line)}
+.fact small{display:block;font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.fact div{font-size:13.5px;margin-top:2px}
+.near{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.ni{padding:9px 11px;border-radius:10px;background:var(--chip);border:1px solid var(--line);min-width:0}
+.ni .row{font-size:13px}
+.ni .row b{font-weight:500;font-variant-numeric:tabular-nums}
+.ni span{display:block;font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+.ni.metro .row span:first-child{color:var(--metro)}
+.ni.close1 b{color:var(--good)}
+.chip.feat{border-color:rgba(155,226,168,.35);color:var(--good)}
+.about{font-size:13px;line-height:1.55;color:#cfccc6}
+.links{display:flex;flex-wrap:wrap;gap:8px}
+.btn{font-size:12.5px;padding:7px 13px;border-radius:20px;border:1px solid var(--chip-line);color:var(--text)}
+.btn:hover{border-color:var(--accent);text-decoration:none}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:500}
+
+/* map controls */
+.ctrls{position:absolute;z-index:2;right:calc(var(--right-w) + var(--gap)*2);bottom:40px;display:flex;flex-direction:column;gap:8px;transition:right .3s}
+body:not(.has-card) .ctrls{right:max(var(--gap),env(safe-area-inset-right))}
+.cbtn{width:40px;height:40px;border-radius:12px;background:var(--glass);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--line);cursor:pointer;display:grid;place-items:center;font-size:12px;font-weight:600}
+.cbtn svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.cbtn[aria-pressed=true]{color:var(--accent);border-color:var(--accent)}
+.legend{position:absolute;z-index:1;left:calc(var(--panel-w) + var(--gap)*2);bottom:14px;display:flex;gap:14px;flex-wrap:wrap;font-size:11px;color:var(--muted);
+  background:var(--glass);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);padding:6px 12px;border-radius:20px;border:1px solid var(--line)}
+.legend i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px;vertical-align:-1px}
+.maplibregl-ctrl-attrib{background:rgba(0,0,0,.4)!important;color:var(--muted)}
+.maplibregl-ctrl-attrib a{color:var(--muted)}
+.maplibregl-ctrl-scale{background:rgba(0,0,0,.4);color:var(--muted);border-color:var(--muted)}
+.maplibregl-popup-content{background:var(--glass-strong);color:var(--text);border-radius:10px;padding:8px 11px;font-size:12px;box-shadow:var(--shadow)}
+.maplibregl-popup-tip{border-top-color:var(--glass-strong)!important;border-bottom-color:var(--glass-strong)!important}
+.toggle-panel{display:none}
+
+@media (max-width:760px){
+  :root{--gap:10px}
+  .left{top:auto;height:46vh;width:auto;right:var(--gap);border-radius:16px 16px 12px 12px;padding:14px 16px;padding-bottom:max(14px,env(safe-area-inset-bottom))}
+  body.collapsed .left{height:118px;overflow:hidden}
+  .toggle-panel{display:block;align-self:center;width:44px;height:5px;border-radius:3px;background:var(--chip-line);border:none;cursor:pointer;flex:none}
+  .ttl{font-size:21px}
+  .card{left:var(--gap);right:var(--gap);width:auto;top:auto;height:72vh;z-index:3}
+  .ctrls,body:not(.has-card) .ctrls{right:var(--gap);bottom:calc(46vh + 20px)}
+  body.collapsed .ctrls{bottom:140px}
+  .legend{display:none}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div id="map" aria-label="3D map of Kochi rentals"></div>
+
+<aside class="panel left" id="left" aria-label="Filters and results">
+  <button class="toggle-panel" id="togglePanel" aria-label="Show or hide filters"></button>
+  <div class="k">Kochi Rent Finder · <b id="count0">–</b> homes</div>
+  <h1 class="ttl">Find a home to rent in Kochi.</h1>
+  <input class="search" id="q" type="search" placeholder="Search locality, society or type" aria-label="Search">
+
+  <section>
+    <div class="k">Type</div>
+    <div class="tiles" id="types">
+      <button class="tile" data-v="apt" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M5 21V4h9v17M14 9h5v12M8 8h3M8 12h3M8 16h3M3 21h18"/></svg>Flats</button>
+      <button class="tile" data-v="house" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7M5 10v11h14V10M10 21v-6h4v6"/></svg>Houses</button>
+      <button class="tile" data-v="villa" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M2 12l6-5 6 5M4 11v10h8V11M14 21V9l4-3 4 3v12M2 21h20"/></svg>Villas</button>
+      <button class="tile" data-v="floor" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M4 21V6l8-3 8 3v15M4 11h16M4 16h16M10 21v-3h4v3"/></svg>Floors</button>
+    </div>
+  </section>
+
+  <section>
+    <div class="k">BHK</div>
+    <div class="chips" id="bhk">
+      <button class="chip" data-v="1" aria-pressed="false">1</button>
+      <button class="chip" data-v="2" aria-pressed="false">2</button>
+      <button class="chip" data-v="3" aria-pressed="false">3</button>
+      <button class="chip" data-v="4" aria-pressed="false">4+</button>
+    </div>
+  </section>
+
+  <section>
+    <div class="k row">Monthly rent <span class="val" id="rentVal">Any</span></div>
+    <div class="range" id="rentRange"><div class="track"></div><div class="fill"></div>
+      <input type="range" id="rentLo" min="0" max="200000" step="1000" value="0" aria-label="Minimum rent">
+      <input type="range" id="rentHi" min="0" max="200000" step="1000" value="200000" aria-label="Maximum rent"></div>
+  </section>
+
+  <section>
+    <div class="k row">Home size <span class="val" id="sizeVal">Any</span></div>
+    <div class="range" id="sizeRange"><div class="track"></div><div class="fill"></div>
+      <input type="range" id="sizeLo" min="0" max="4000" step="50" value="0" aria-label="Minimum size">
+      <input type="range" id="sizeHi" min="0" max="4000" step="50" value="4000" aria-label="Maximum size"></div>
+  </section>
+
+  <section>
+    <div class="k">Furnishing</div>
+    <div class="seg" id="furn">
+      <button data-v="" aria-pressed="true">Any</button><button data-v="Furnished" aria-pressed="false">Furnished</button><button data-v="Semi-Furnished" aria-pressed="false">Semi</button><button data-v="Unfurnished" aria-pressed="false">Unfurnished</button>
+    </div>
+  </section>
+
+  <section>
+    <div class="k">Who can rent</div>
+    <div class="seg" id="ten">
+      <button data-v="" aria-pressed="true">Anyone</button><button data-v="Family" aria-pressed="false">Family</button><button data-v="Bachelors" aria-pressed="false">Bachelors</button>
+    </div>
+  </section>
+
+  <section>
+    <div class="k">Must have</div>
+    <div class="chips" id="feat"></div>
+    <p class="fine">Shows homes whose listing says so. Many listings leave details out, so a missing feature may still be there.</p>
+  </section>
+
+  <section>
+    <div class="k">Building age</div>
+    <div class="seg" id="age">
+      <button data-v="" aria-pressed="true">Any</button><button data-v="0" aria-pressed="false">New</button><button data-v="5" aria-pressed="false">Under 5 yrs</button><button data-v="10" aria-pressed="false">Under 10 yrs</button>
+    </div>
+  </section>
+
+  <section>
+    <div class="k">Nearby</div>
+    <div class="chips" id="near">
+      <button class="chip" data-k="metro" data-d="1" aria-pressed="false">Metro <small>1 km</small></button>
+      <button class="chip" data-k="park" data-d="0.5" aria-pressed="false">Park <small>500 m</small></button>
+      <button class="chip" data-k="hospital" data-d="1.5" aria-pressed="false">Hospital <small>1.5 km</small></button>
+      <button class="chip" data-k="school" data-d="1" aria-pressed="false">School <small>1 km</small></button>
+      <button class="chip" data-k="mall" data-d="1" aria-pressed="false">Supermarket <small>1 km</small></button>
+      <button class="chip" data-k="owner" aria-pressed="false">Owner only</button>
+    </div>
+  </section>
+
+  <section>
+    <div class="row"><div class="k"><b id="nMatch">–</b> match</div>
+      <select class="sortsel" id="sort" aria-label="Sort results">
+        <option value="new">Newest</option><option value="rent">Rent ↑</option><option value="-rent">Rent ↓</option>
+        <option value="metro">Nearest metro</option><option value="psf">Best ₹/sq ft</option>
+      </select></div>
+    <div class="results" id="results"></div>
+    <button class="chip more" id="more" hidden>Show more</button>
+    <button class="chip more" id="reset">Clear filters</button>
+  </section>
+
+  <p class="fine" id="foot">Listings from Magicbricks. Metro, parks, schools and hospitals from OpenStreetMap. Distances are straight-line.</p>
+</aside>
+
+<article class="panel card" id="card" hidden aria-live="polite"></article>
+
+<div class="ctrls" aria-label="Map controls">
+  <button class="cbtn" id="b3d" aria-pressed="true" title="Flat map or 3D">3D</button>
+  <button class="cbtn" id="bSat" aria-pressed="false" title="Satellite"><svg viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5 9-5zM3 13l9 5 9-5"/></svg></button>
+  <button class="cbtn" id="bHome" title="Show all of Kochi"><svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7M5 10v10h14V10"/></svg></button>
+  <button class="cbtn" id="bIn" title="Zoom in">+</button>
+  <button class="cbtn" id="bOut" title="Zoom out">−</button>
+</div>
+<div class="legend"><span><i style="background:var(--accent)"></i>Matches</span><span><i style="background:#3a3833"></i>Doesn't match</span><span><i style="background:var(--metro)"></i>Metro station</span><span>Taller tower = higher rent</span></div>
+
+<script src="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.js"></script>
+<script src="data.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const inr = n => "₹" + Math.round(n).toLocaleString("en-IN");
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const dist = km => km < 1 ? Math.round(km * 1000 / 10) * 10 + " m" : km.toFixed(1) + " km";
+const fmtDate = d => new Date(d + "T00:00:00").toLocaleDateString("en-IN", {day:"numeric", month:"short"});
+const HOME = {center:[76.305, 9.985], zoom:11.6, pitch:55, bearing:-12};
+const mobile = matchMedia("(max-width:760px)").matches;
+
+let ALL = [], BY = {}, matches = [], shown = 30, selId = null, photoIx = 0;
+const F = {q:"", types:new Set(), bhk:new Set(), rentLo:0, rentHi:200000, sizeLo:0, sizeHi:4000, furn:"", ten:"", age:"", feat:new Set()};
+const fx = r => r.features || {};
+const acInBedrooms = r => fx(r).ac_bedroom || (typeof fx(r).ac === "number" && r.bhk && fx(r).ac >= r.bhk);
+// filter chips: [key, label, test]
+const FEAT = [
+  ["parking", "Parking", r => !!fx(r).parking],
+  ["covered", "Covered parking", r => ["covered","reserved","basement","dedicated","secure"].includes(fx(r).parking)],
+  ["ac", "AC", r => !!fx(r).ac],
+  ["acbed", "AC in every bedroom", acInBedrooms],
+  ["balcony", "Balcony", r => (r.balconies || 0) > 0],
+  ["lift", "Lift", r => !!fx(r).lift],
+  ["power", "Power backup", r => !!fx(r).power_backup],
+  ["security", "Security", r => !!fx(r).security],
+  ["gym", "Gym", r => !!fx(r).gym],
+  ["pool", "Pool", r => !!fx(r).pool],
+  ["wifi", "Wi‑Fi", r => !!fx(r).wifi],
+  ["wardrobe", "Wardrobes", r => !!fx(r).wardrobe],
+  ["fridge", "Fridge", r => !!fx(r).fridge],
+  ["washer", "Washing machine", r => !!fx(r).washing_machine],
+];
+const AGE = {"New Construction":0, "Less than 5 years":4, "5 to 10 years":9, "10 to 15 years":14, "15 to 20 years":19, "Above 20 years":25};
+
+function typeOf(r){
+  const t = (r.type || "").toLowerCase();
+  if (t.includes("villa")) return "villa";
+  if (t.includes("builder floor")) return "floor";
+  if (t.includes("house") || t.includes("singlefamily")) return "house";
+  return "apt";
+}
+
+/* ---------- map ---------- */
+const map = new maplibregl.Map({
+  container: "map", attributionControl: {compact: true},
+  center: HOME.center, zoom: mobile ? 11 : HOME.zoom, pitch: HOME.pitch, bearing: HOME.bearing, maxPitch: 70,
+  style: {
+    version: 8,
+    glyphs: "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf",
+    sky: {"sky-color":"#07080b","horizon-color":"#1a1712","fog-color":"#07080b","sky-horizon-blend":0.6,"horizon-fog-blend":0.6,"fog-ground-blend":0.2,
+      "atmosphere-blend":["interpolate",["linear"],["zoom"],0,1,10,0]},
+    sources: {
+      sat: {type:"raster", tileSize:256, maxzoom:18, attribution:"Imagery © Esri",
+        tiles:["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"]},
+      omt: {type:"vector", url:"https://tiles.openfreemap.org/planet", attribution:"© OpenStreetMap contributors · OpenFreeMap"}
+    },
+    layers: [
+      {id:"bg", type:"background", paint:{"background-color":"#050506"}},
+      {id:"sat", type:"raster", source:"sat", paint:{"raster-brightness-max":0.3,"raster-saturation":-0.75,"raster-contrast":0.15,"raster-hue-rotate":200}},
+      {id:"water", type:"fill", source:"omt", "source-layer":"water", paint:{"fill-color":"#0b1620","fill-opacity":0.35}},
+      {id:"roads", type:"line", source:"omt", "source-layer":"transportation",
+        filter:["in",["get","class"],["literal",["motorway","trunk","primary","secondary","tertiary"]]],
+        paint:{"line-color":"#ffcf8a","line-opacity":["match",["get","class"],"tertiary",0.1,0.22],"line-width":["interpolate",["linear"],["zoom"],10,0.5,16,2.5],"line-blur":1}},
+      {id:"rail", type:"line", source:"omt", "source-layer":"transportation", filter:["in",["get","class"],["literal",["rail","transit"]]],
+        paint:{"line-color":"#7fd3ff","line-opacity":0.35,"line-width":["interpolate",["linear"],["zoom"],10,0.6,16,2],"line-dasharray":[2,1.5]}},
+      {id:"city", type:"fill-extrusion", source:"omt", "source-layer":"building", minzoom:13,
+        paint:{"fill-extrusion-color":"#17171a","fill-extrusion-height":["coalesce",["get","render_height"],8],
+          "fill-extrusion-base":["coalesce",["get","render_min_height"],0],"fill-extrusion-opacity":0.85}},
+      {id:"place", type:"symbol", source:"omt", "source-layer":"place", filter:["in",["get","class"],["literal",["suburb","neighbourhood","quarter","town","village"]]],
+        layout:{"text-field":["get","name:latin"],"text-font":["Noto Sans Regular"],"text-size":11,"text-transform":"uppercase","text-letter-spacing":0.12},
+        paint:{"text-color":"#8d8b87","text-halo-color":"rgba(0,0,0,.85)","text-halo-width":1.2}}
+    ]
+  }
+});
+map.touchZoomRotate.disableRotation();
+new ResizeObserver(() => map.resize()).observe($("map"));
+map.addControl(new maplibregl.ScaleControl({unit:"metric", maxWidth:90}), "bottom-left");
+
+function square(lng, lat, m){ // ~m-metre square footprint around a point
+  const dLat = m / 111320, dLng = m / (111320 * Math.cos(lat * Math.PI / 180));
+  return [[[lng-dLng,lat-dLat],[lng+dLng,lat-dLat],[lng+dLng,lat+dLat],[lng-dLng,lat+dLat],[lng-dLng,lat-dLat]]];
+}
+
+function addLayers(data){
+  // nudge listings that share one spot (locality centres) into a small ring so each can be clicked
+  const groups = {};
+  for (const r of ALL.filter(r => r.lat)) (groups[r.lat.toFixed(4)+","+r.lng.toFixed(4)] ||= []).push(r);
+  for (const g of Object.values(groups)) if (g.length > 1) g.forEach((r, i) => {
+    const a = 2 * Math.PI * i / g.length, rad = 0.0005 + 0.00004 * g.length;
+    r._lng = r.lng + rad * Math.cos(a) / Math.cos(r.lat * Math.PI / 180); r._lat = r.lat + rad * Math.sin(a);
+  });
+  const pts = {type:"FeatureCollection", features: ALL.filter(r => r.lat).map(r => ({type:"Feature", id:+r.id,
+    properties:{id:+r.id, rent:r.rent}, geometry:{type:"Point", coordinates:[r._lng ?? r.lng, r._lat ?? r.lat]}}))};
+  const towers = {type:"FeatureCollection", features: pts.features.map(f => ({type:"Feature", id:f.id,
+    properties:{id:f.id, h: 25 + Math.min(f.properties.rent, 150000) / 750}, geometry:{type:"Polygon", coordinates: square(...f.geometry.coordinates, 14)}}))};
+  map.addSource("pts", {type:"geojson", data:pts});
+  map.addSource("towers", {type:"geojson", data:towers});
+  const col = fb => ["case", ["boolean",["feature-state","sel"],false], "#ffffff", ["==",["feature-state","st"],"match"], "#ffd9a0", fb];
+  map.addLayer({id:"glow", type:"circle", source:"pts", paint:{
+    "circle-radius":["interpolate",["linear"],["zoom"],10,6,14,22,17,44], "circle-blur":1,
+    "circle-color":col("#000"), "circle-opacity":["case",["boolean",["feature-state","sel"],false],0.6,["==",["feature-state","st"],"match"],0.45,0]}});
+  map.addLayer({id:"tower", type:"fill-extrusion", source:"towers", minzoom:12.5, paint:{
+    "fill-extrusion-color":col("#3a3833"), "fill-extrusion-height":["get","h"], "fill-extrusion-opacity":0.95, "fill-extrusion-vertical-gradient":true}});
+  map.addLayer({id:"dot", type:"circle", source:"pts", paint:{
+    "circle-radius":["interpolate",["linear"],["zoom"],10,2.6,13,4,16,5],
+    "circle-color":col("#4a4740"), "circle-opacity":["interpolate",["linear"],["zoom"],12,1,13.5,0.0],
+    "circle-stroke-width":["case",["==",["feature-state","st"],"match"],1,0], "circle-stroke-color":"rgba(0,0,0,.6)"}});
+  // metro / rail / water metro stations
+  const st = {type:"FeatureCollection", features: data.stations.map(s => ({type:"Feature", properties:{name:s.name, kind:s.kind}, geometry:{type:"Point", coordinates:[s.lng, s.lat]}}))};
+  map.addSource("stations", {type:"geojson", data:st});
+  map.addLayer({id:"st-dot", type:"circle", source:"stations", paint:{
+    "circle-radius":["interpolate",["linear"],["zoom"],10,2.5,15,6], "circle-color":["match",["get","kind"],"rail","#c9b8ff","water_metro","#5fe3d0","#7fd3ff"],
+    "circle-stroke-width":1.5, "circle-stroke-color":"#050506"}});
+  map.addLayer({id:"st-label", type:"symbol", source:"stations", minzoom:12,
+    layout:{"text-field":["concat",["get","name"],["match",["get","kind"],"metro"," · Metro","rail"," · Rail","water_metro"," · Water Metro",""]],
+      "text-font":["Noto Sans Regular"], "text-size":11, "text-offset":[0,1.1], "text-anchor":"top", "text-optional":true},
+    paint:{"text-color":["match",["get","kind"],"rail","#c9b8ff","water_metro","#5fe3d0","#7fd3ff"], "text-halo-color":"rgba(0,0,0,.9)", "text-halo-width":1.3}});
+
+  const popup = new maplibregl.Popup({closeButton:false, closeOnClick:false, offset:12});
+  for (const layer of ["tower","dot","glow"]) {
+    map.on("click", layer, e => { const id = e.features[0].properties.id; open(String(id), false); });
+    map.on("mousemove", layer, e => {
+      map.getCanvas().style.cursor = "pointer";
+      const r = BY[e.features[0].properties.id]; if (!r) return;
+      popup.setLngLat(e.lngLat).setHTML(`<b>${inr(r.rent)}</b> · ${r.bhk ? r.bhk + " BHK " : ""}${esc(typeLabel(r))}<br><span style="color:var(--muted)">${esc(r.locality || "")}</span>`).addTo(map);
+    });
+    map.on("mouseleave", layer, () => { map.getCanvas().style.cursor = ""; popup.remove(); });
+  }
+}
+
+/* ---------- filtering ---------- */
+function passes(r){
+  if (F.q && ![r.title, r.locality, r.society, r.type, r.furnishing].join(" ").toLowerCase().includes(F.q)) return false;
+  if (F.types.size && !F.types.has(typeOf(r))) return false;
+  if (F.bhk.size && !F.bhk.has(String(Math.min(r.bhk || 0, 4)))) return false;
+  if (r.rent < F.rentLo || (F.rentHi < 200000 && r.rent > F.rentHi)) return false;
+  if ((F.sizeLo > 0 || F.sizeHi < 4000) && (!r.sqft || r.sqft < F.sizeLo || (F.sizeHi < 4000 && r.sqft > F.sizeHi))) return false;
+  if (F.furn && r.furnishing !== F.furn) return false;
+  if (F.ten && !(r.tenants || "").includes(F.ten)) return false;
+  if (F.age !== "") { const a = AGE[r.age]; if (a === undefined || (F.age === "0" ? a !== 0 : a >= +F.age)) return false; }
+  for (const [k, , test] of FEAT) if (F.feat.has(k) && !test(r)) return false;
+  for (const c of document.querySelectorAll("#near .chip[aria-pressed=true]")) {
+    const k = c.dataset.k;
+    if (k === "owner") { if (r.by !== "owner") return false; continue; }
+    const n = r.near && r.near[k];
+    if (!n || n.km > +c.dataset.d) return false;
+  }
+  return true;
+}
+
+function apply(){
+  matches = ALL.filter(passes);
+  const ids = new Set(matches.map(r => r.id));
+  if (map.getSource("pts")) for (const r of ALL) if (r.lat) {
+    const st = ids.has(r.id) ? "match" : "no";
+    map.setFeatureState({source:"pts", id:+r.id}, {st}); map.setFeatureState({source:"towers", id:+r.id}, {st});
+  }
+  const s = $("sort").value, psf = r => r.sqft ? r.rent / r.sqft : Infinity, mk = r => r.near?.metro?.km ?? Infinity;
+  matches.sort(s === "new" ? (a,b) => (b.posted||"").localeCompare(a.posted||"") : s === "rent" ? (a,b) => a.rent - b.rent :
+    s === "-rent" ? (a,b) => b.rent - a.rent : s === "metro" ? (a,b) => mk(a) - mk(b) : (a,b) => psf(a) - psf(b));
+  $("nMatch").textContent = matches.length;
+  shown = 30; renderList();
+  if (selId && !ids.has(selId)) $("card").querySelector(".badge")?.classList.add("no");
+}
+
+function typeLabel(r){ return {apt:"Flat", house:"House", villa:"Villa", floor:"Builder floor"}[typeOf(r)]; }
+
+function renderList(){
+  const rows = matches.slice(0, shown);
+  $("results").innerHTML = rows.length ? rows.map(r => {
+    const m = r.near?.metro;
+    return `<button class="res${r.id===selId?" sel":""}" data-id="${r.id}">
+      ${r.photos?.length ? `<img src="${esc(r.photos[0])}" alt="" loading="lazy" referrerpolicy="no-referrer">` : `<div class="noimg">No photo</div>`}
+      <div><b>${inr(r.rent)}</b> <span style="display:inline;color:var(--muted)">· ${r.bhk ? r.bhk + " BHK " : ""}${esc(typeLabel(r))}</span>
+      <span>${esc((r.society ? r.society.trim() + ", " : "") + (r.locality || "Location not given"))}</span>
+      ${m ? `<span class="m">${dist(m.km)} to ${esc(m.name)} metro</span>` : ""}</div></button>`;
+  }).join("") : `<p class="fine">No homes match. Widen the budget or turn off a Nearby filter.</p>`;
+  $("more").hidden = matches.length <= shown;
+}
+
+/* ---------- card ---------- */
+const NEAR = [["metro","Metro"],["water_metro","Water Metro"],["rail","Railway"],["park","Park"],["school","School"],["hospital","Hospital"],["mall","Supermarket / mall"]];
+
+function open(id, fly = true){
+  const r = BY[id]; if (!r) return;
+  if (selId && BY[selId]?.lat) { map.setFeatureState({source:"pts", id:+selId}, {sel:false}); map.setFeatureState({source:"towers", id:+selId}, {sel:false}); }
+  selId = id; photoIx = 0;
+  if (r.lat) { map.setFeatureState({source:"pts", id:+id}, {sel:true}); map.setFeatureState({source:"towers", id:+id}, {sel:true}); }
+  document.body.classList.add("has-card");
+  const c = $("card"); c.hidden = false; c.scrollTop = 0;
+  const ok = matches.some(m => m.id === id);
+  const g = `https://www.google.com/maps/search/?api=1&query=${r.lat},${r.lng}`;
+  const facts = [["Rent / sq ft", r.sqft ? "₹" + (r.rent / r.sqft).toFixed(1) : "–"], ["Size", r.sqft ? r.sqft.toLocaleString("en-IN") + " sq ft" : "–"],
+    ["Bathrooms", r.baths ?? "–"], ["Furnishing", r.furnishing || "–"], ["Floor", r.floor || "–"], ["Facing", r.facing || "–"],
+    ["For", r.tenants ? r.tenants.replace("/", " or ") : "–"], ["Listed by", r.by === "owner" ? "Owner" : r.by === "agent" ? "Agent" : "–"], ["Posted", r.posted ? fmtDate(r.posted) : "–"]];
+  const near = NEAR.filter(([k]) => r.near?.[k]).map(([k, label]) => {
+    const n = r.near[k];
+    return `<div class="ni ${k === "metro" ? "metro" : ""} ${n.km <= 1 ? "close1" : ""}"><div class="row"><span>${label}</span><b>${dist(n.km)}</b></div>
+      <span>${esc(n.name)}${n.within1km > 1 ? " · " + n.within1km + " within 1 km" : ""}</span></div>`;
+  }).join("");
+  c.innerHTML = `
+    <div class="gallery" id="gal">
+      ${r.photos?.length ? `<img id="gimg" src="${esc(r.photos[0])}" alt="Photo of the home" referrerpolicy="no-referrer">` : `<div class="empty">No photos on this listing</div>`}
+      ${r.photos?.length > 1 ? `<button class="gnav prev" id="gprev" aria-label="Previous photo">‹</button><button class="gnav next" id="gnext" aria-label="Next photo">›</button><span class="gcount" id="gcount">1 / ${r.photos.length}</span>` : ""}
+    </div>
+    <button class="close" id="cclose" aria-label="Close">✕</button>
+    <div class="cbody">
+      <span class="badge ${ok ? "" : "no"}">${ok ? "Matches your search" : "Outside your filters"}</span>
+      <div><h2>${r.bhk ? r.bhk + " BHK " : ""}${esc(typeLabel(r))}${r.society ? " in " + esc(r.society.trim()) : ""}</h2>
+        <p class="sub">${esc(r.locality || "Location not given")}, Kochi${r.approx ? " · map pin at locality centre" : ""}</p></div>
+      <div class="rentbox"><b>${inr(r.rent)}</b><span>per month${/\d/.test(r.maintenance || "") ? " · maintenance " + esc(r.maintenance) : ""}</span></div>
+      <div class="facts">${facts.map(([k, v]) => `<div class="fact"><small>${k}</small><div>${esc(v)}</div></div>`).join("")}</div>
+      ${near ? `<section><div class="k">Nearby</div><div class="near">${near}</div></section>` : r.lat ? "" : `<p class="fine">No location on this listing, so nearby places can't be measured.</p>`}
+      ${featureBlock(r)}
+      ${r.amenities?.length ? `<section><div class="k">Building amenities</div><div class="chips">${r.amenities.map(a => `<span class="chip" style="cursor:default">${esc(a)}</span>`).join("")}</div></section>` : ""}
+      ${r.about ? `<section><div class="k">About</div><p class="about">${esc(r.about)}</p></section>` : ""}
+      <div class="links">
+        <a class="btn primary" href="${esc(r.url)}" target="_blank" rel="noopener">Contact on Magicbricks</a>
+        ${r.lat ? `<a class="btn" href="${g}" target="_blank" rel="noopener">Google Maps</a>
+        <a class="btn" href="https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${r.lat},${r.lng}" target="_blank" rel="noopener">Street View</a>
+        <a class="btn" href="https://www.google.com/maps/dir/?api=1&destination=${r.lat},${r.lng}" target="_blank" rel="noopener">Directions</a>` : ""}
+      </div>
+      <p class="fine">Distances are straight-line from the map pin. Confirm rent and availability with the lister before visiting.</p>
+    </div>`;
+  $("cclose").onclick = closeCard;
+  if (r.photos?.length > 1) {
+    const step = d => { photoIx = (photoIx + d + r.photos.length) % r.photos.length; $("gimg").src = r.photos[photoIx]; $("gcount").textContent = `${photoIx + 1} / ${r.photos.length}`; };
+    $("gprev").onclick = () => step(-1); $("gnext").onclick = () => step(1);
+  }
+  if ($("gimg")) $("gimg").onerror = () => { $("gal").innerHTML = `<div class="empty">Photo no longer available</div>`; };
+  renderList();
+  if (fly && r.lat) map.flyTo({center:[r._lng ?? r.lng, r._lat ?? r.lat], zoom:16.2, pitch:$("b3d").getAttribute("aria-pressed") === "true" ? 60 : 0,
+    padding: mobile ? {bottom: innerHeight * 0.6} : {left: 380, right: 440}, duration: 1600});
+  try { history.replaceState(null, "", "#" + id); } catch {}
+}
+
+function featureBlock(r){
+  const f = fx(r), n = (v, one, many) => typeof v === "number" ? `${v} ${v === 1 ? one : many}` : one;
+  const home = [], comes = [];
+  if (f.parking) home.push(typeof f.parking === "string" ? f.parking[0].toUpperCase() + f.parking.slice(1) + " parking" : "Parking");
+  if (f.ac) home.push(n(f.ac, "AC", "ACs") + (acInBedrooms(r) ? (f.ac_bedroom ? " · in bedroom" : " · one per bedroom") : ""));
+  if (r.balconies) home.push(n(r.balconies, "balcony", "balconies"));
+  for (const [k, label] of [["lift","Lift"],["power_backup","Power backup"],["security","Security"],["gated","Gated community"],
+    ["gym","Gym"],["pool","Pool"],["clubhouse","Clubhouse"],["terrace","Private terrace"],["wifi","Wi‑Fi"],["pets","Pets allowed"]]) if (f[k]) home.push(label);
+  for (const [k, one, many] of [["bed","bed","beds"],["wardrobe","wardrobe","wardrobes"],["fridge","Fridge","fridges"],["washing_machine","Washing machine","washing machines"],
+    ["tv","TV","TVs"],["sofa","Sofa","sofas"],["dining_table","Dining table","dining tables"],["microwave","Microwave","microwaves"],["geyser","Geyser","geysers"],["modular_kitchen","Modular kitchen","modular kitchens"]])
+    if (f[k]) comes.push(typeof f[k] === "number" ? `${f[k]} ${f[k] === 1 ? (one === one.toUpperCase() ? one : one.toLowerCase()) : many}` : one);
+  if (r.age) home.push("Built: " + r.age.toLowerCase());
+  if (!home.length && !comes.length) return `<section><div class="k">Features</div><p class="fine">This listing doesn't say whether it has parking, AC or a balcony. Ask the lister.</p></section>`;
+  const tags = a => a.map(x => `<span class="chip feat" style="cursor:default">✓ ${esc(x)}</span>`).join("");
+  return `<section><div class="k">Features</div><div class="chips">${tags(home)}</div>
+    ${comes.length ? `<div class="k" style="margin-top:6px">Comes with</div><div class="chips">${tags(comes)}</div>` : ""}
+    <p class="fine">From the listing. Anything not shown here wasn't mentioned, so check with the lister.</p></section>`;
+}
+
+function closeCard(){
+  if (selId && BY[selId]?.lat) { map.setFeatureState({source:"pts", id:+selId}, {sel:false}); map.setFeatureState({source:"towers", id:+selId}, {sel:false}); }
+  selId = null; $("card").hidden = true; document.body.classList.remove("has-card"); renderList();
+  try { history.replaceState(null, "", location.pathname + location.search); } catch {}
+}
+
+/* ---------- controls ---------- */
+function press(el, on){ el.setAttribute("aria-pressed", on); }
+function dual(prefix, max, fmt, key){
+  const lo = $(prefix + "Lo"), hi = $(prefix + "Hi"), fill = $(prefix + "Range").querySelector(".fill"), out = $(prefix + "Val");
+  const upd = () => {
+    if (+lo.value > +hi.value) [lo.value, hi.value] = [hi.value, lo.value];
+    F[key + "Lo"] = +lo.value; F[key + "Hi"] = +hi.value;
+    fill.style.left = (lo.value / max * 100) + "%"; fill.style.right = (100 - hi.value / max * 100) + "%";
+    out.textContent = (+lo.value === 0 && +hi.value === max) ? "Any" : `${fmt(+lo.value)} – ${+hi.value === max ? fmt(max) + "+" : fmt(+hi.value)}`;
+  };
+  lo.oninput = hi.oninput = () => { upd(); apply(); };
+  upd(); return upd;
+}
+const updRent = dual("rent", 200000, v => v >= 100000 ? "₹" + (v / 100000).toFixed(v % 100000 ? 1 : 0) + "L" : "₹" + Math.round(v / 1000) + "k", "rent");
+const updSize = dual("size", 4000, v => v.toLocaleString("en-IN") + " ft²", "size");
+
+$("q").oninput = e => { F.q = e.target.value.trim().toLowerCase(); apply(); };
+$("sort").onchange = apply;
+for (const [box, key] of [["types","types"],["bhk","bhk"]]) $(box).onclick = e => {
+  const b = e.target.closest("[data-v]"); if (!b) return;
+  const on = b.getAttribute("aria-pressed") !== "true"; press(b, on); on ? F[key].add(b.dataset.v) : F[key].delete(b.dataset.v); apply();
+};
+$("feat").onclick = e => {
+  const b = e.target.closest(".chip"); if (!b) return;
+  const on = b.getAttribute("aria-pressed") !== "true"; press(b, on); on ? F.feat.add(b.dataset.f) : F.feat.delete(b.dataset.f); apply();
+};
+for (const box of ["furn","ten","age"]) $(box).onclick = e => {
+  const b = e.target.closest("button"); if (!b) return;
+  $(box).querySelectorAll("button").forEach(x => press(x, x === b)); F[box] = b.dataset.v; apply();
+};
+$("near").onclick = e => { const b = e.target.closest(".chip"); if (!b) return; press(b, b.getAttribute("aria-pressed") !== "true"); apply(); };
+$("results").onclick = e => { const b = e.target.closest(".res"); if (b) open(b.dataset.id); };
+$("more").onclick = () => { shown += 30; renderList(); };
+$("reset").onclick = () => {
+  F.q = ""; $("q").value = ""; F.types.clear(); F.bhk.clear(); F.feat.clear(); F.furn = F.ten = F.age = "";
+  document.querySelectorAll("#types [data-v], #bhk [data-v], #near .chip, #feat .chip").forEach(b => press(b, false));
+  for (const box of ["furn","ten","age"]) $(box).querySelectorAll("button").forEach((b, i) => press(b, i === 0));
+  $("rentLo").value = 0; $("rentHi").value = 200000; $("sizeLo").value = 0; $("sizeHi").value = 4000; updRent(); updSize(); apply();
+};
+$("togglePanel").onclick = () => document.body.classList.toggle("collapsed");
+$("b3d").onclick = () => {
+  const on = $("b3d").getAttribute("aria-pressed") !== "true"; press($("b3d"), on); $("b3d").textContent = on ? "3D" : "2D";
+  map.easeTo({pitch: on ? 55 : 0, bearing: on ? -12 : 0, duration: 800});
+  for (const l of ["tower","city"]) map.setLayoutProperty(l, "visibility", on ? "visible" : "none");
+  map.setPaintProperty("dot", "circle-opacity", on ? ["interpolate",["linear"],["zoom"],12,1,13.5,0] : 1);
+};
+$("bSat").onclick = () => {
+  const on = $("bSat").getAttribute("aria-pressed") !== "true"; press($("bSat"), on);
+  map.setPaintProperty("sat", "raster-brightness-max", on ? 1 : 0.3);
+  map.setPaintProperty("sat", "raster-saturation", on ? 0 : -0.75);
+  map.setPaintProperty("sat", "raster-hue-rotate", on ? 0 : 200);
+  map.setPaintProperty("city", "fill-extrusion-opacity", on ? 0.35 : 0.85);
+};
+$("bHome").onclick = () => map.flyTo({...HOME, zoom: mobile ? 11 : HOME.zoom, duration: 1400});
+$("bIn").onclick = () => map.zoomIn(); $("bOut").onclick = () => map.zoomOut();
+addEventListener("keydown", e => { if (e.key === "Escape" && selId) closeCard(); if (e.key === "/" && document.activeElement !== $("q")) { e.preventDefault(); $("q").focus(); } });
+
+/* ---------- boot ---------- */
+Promise.all([window.KOCHI_DATA ? Promise.resolve(window.KOCHI_DATA) : fetch("data.json").then(r => r.json()), new Promise(res => map.on("load", res))]).then(([data]) => {
+  ALL = data.listings; ALL.forEach(r => BY[r.id] = r);
+  $("feat").innerHTML = FEAT.map(([k, label, test]) =>
+    `<button class="chip" data-f="${k}" aria-pressed="false">${label} <small>${ALL.filter(test).length}</small></button>`).join("");
+  $("count0").textContent = ALL.length;
+  const onMap = ALL.filter(r => r.lat).length;
+  $("foot").textContent = `${ALL.length} listings from Magicbricks (${onMap} on the map), updated ${fmtDate(data.generated)}. Metro, parks, schools and hospitals from OpenStreetMap. Distances are straight-line.`;
+  addLayers(data); apply();
+  const h = location.hash.slice(1); if (h && BY[h]) open(h);
+}).catch(err => { $("results").innerHTML = `<p class="fine">Couldn't load listings (${esc(err.message)}). Reload the page to try again.</p>`; });
+</script>
+</body>
+</html>
